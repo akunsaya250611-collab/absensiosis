@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Absensi QR Siswa</title>
+<script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f7fb;font-family:Arial,sans-serif;color:#172033}
+header{background:#1769e0;color:#fff;padding:20px;text-align:center}header h1{margin:0;font-size:25px}header p{margin:6px 0 0}
+.wrap{max-width:900px;margin:18px auto;padding:0 14px}.card{background:#fff;border-radius:16px;padding:18px;margin-bottom:16px;box-shadow:0 4px 16px #0001}
+h2{margin:0 0 14px}.tabs{display:flex;gap:8px;margin-bottom:15px}.tabs button{flex:1}
+button,input{font:inherit;border-radius:10px;padding:11px;border:1px solid #d9dfeb}button{border:0;background:#1769e0;color:#fff;font-weight:700;cursor:pointer}
+button.secondary{background:#e9eef8;color:#26334a}.danger{background:#ef4444!important}
+input{width:100%;margin-bottom:10px}.row{display:flex;gap:10px}.row>*{flex:1}
+#reader{max-width:430px;margin:auto}.result{text-align:center;font-weight:700;margin-top:12px;min-height:25px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.stat{background:#f1f5ff;padding:13px;text-align:center;border-radius:12px}.stat b{display:block;font-size:24px}
+table{width:100%;border-collapse:collapse}th,td{padding:10px 7px;border-bottom:1px solid #edf0f5;text-align:left}th{font-size:13px;color:#667085}
+.small{font-size:13px;color:#687386}.ok{color:#16834b}.warn{color:#a16a00}.hidden{display:none}
+@media(max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}.row{flex-direction:column}}
+</style>
+</head>
+<body>
+<header><h1>📱 Absensi QR Siswa</h1><p>Scan QR → nama otomatis → absensi tercatat</p></header>
+<div class="wrap">
+
+<div class="card">
+ <div class="tabs">
+  <button onclick="show('scan')">📷 Scan Absensi</button>
+  <button class="secondary" onclick="show('daftar')">👤 Daftar QR</button>
+ </div>
+
+ <section id="scan">
+  <h2>Scan QR Siswa</h2>
+  <p class="small">Arahkan kamera ke QR siswa yang sudah terdaftar.</p>
+  <div id="reader"></div>
+  <div id="scanResult" class="result"></div>
+  <button class="secondary" style="width:100%;margin-top:10px" onclick="startScanner()">🔄 Mulai / ulangi scanner</button>
+ </section>
+
+ <section id="daftar" class="hidden">
+  <h2>Daftarkan QR</h2>
+  <p class="small">Cukup dilakukan sekali untuk setiap siswa. Masukkan kode QR persis seperti yang terbaca dari QR.</p>
+  <input id="nama" placeholder="Nama siswa">
+  <input id="kode" placeholder="Kode/isi QR siswa">
+  <button onclick="daftarSiswa()">💾 Simpan Siswa</button>
+  <hr style="border:0;border-top:1px solid #eee;margin:18px 0">
+  <div id="daftarList"></div>
+ </section>
+</div>
+
+<div class="card">
+ <h2>Rekap Hari Ini</h2>
+ <div class="stats">
+  <div class="stat"><b id="total">0</b>Total</div>
+  <div class="stat"><b id="hadir">0</b>Hadir</div>
+  <div class="stat"><b id="sakit">0</b>Sakit</div>
+  <div class="stat"><b id="izin">0</b>Izin</div>
+ </div>
+ <p class="small" style="text-align:center">Alpa: <b id="alpa">0</b></p>
+</div>
+
+<div class="card">
+ <h2>Riwayat Absensi</h2>
+ <div class="row" style="margin-bottom:12px">
+  <input id="search" placeholder="Cari nama..." oninput="renderRiwayat()">
+  <button class="secondary" onclick="exportCSV()">⬇️ Export CSV</button>
+ </div>
+ <div style="overflow:auto"><table><thead><tr><th>Waktu</th><th>Nama</th><th>Status</th></tr></thead><tbody id="riwayat"></tbody></table></div>
+</div>
+</div>
+
+<script>
+let siswa=JSON.parse(localStorage.getItem('qrSiswa')||'{}');
+let absensi=JSON.parse(localStorage.getItem('qrAbsensi')||'[]');
+let scanner=null, scanning=false;
+
+function save(){localStorage.setItem('qrSiswa',JSON.stringify(siswa));localStorage.setItem('qrAbsensi',JSON.stringify(absensi));}
+function show(x){
+ document.getElementById('scan').classList.toggle('hidden',x!=='scan');
+ document.getElementById('daftar').classList.toggle('hidden',x!=='daftar');
+ if(x==='daftar'){if(scanner)stopScanner();renderDaftar()} else startScanner();
+}
+function daftarSiswa(){
+ let nama=document.getElementById('nama').value.trim(), kode=document.getElementById('kode').value.trim();
+ if(!nama||!kode)return alert('Nama dan kode QR wajib diisi.');
+ if(siswa[kode] && siswa[kode]!==nama)return alert('Kode QR itu sudah terdaftar atas nama '+siswa[kode]+'.');
+ siswa[kode]=nama;save();document.getElementById('nama').value='';document.getElementById('kode').value='';
+ renderDaftar();alert('Siswa berhasil didaftarkan.');
+}
+function renderDaftar(){
+ let el=document.getElementById('daftarList'), keys=Object.keys(siswa);
+ if(!keys.length){el.innerHTML='<p class="small">Belum ada siswa.</p>';return}
+ el.innerHTML='<table><thead><tr><th>Nama</th><th>Kode QR</th><th></th></tr></thead><tbody>'+
+ keys.map(k=>`<tr><td>${esc(siswa[k])}</td><td>${esc(k)}</td><td><button class="danger" onclick="hapusSiswa(${JSON.stringify(k)})">Hapus</button></td></tr>`).join('')+
+ '</tbody></table>';
+}
+function hapusSiswa(k){if(confirm('Hapus '+siswa[k]+'?')){delete siswa[k];save();renderDaftar()}}
+function today(){return new Date().toISOString().slice(0,10)}
+function sudahAbsen(k){
+ return absensi.some(x=>x.kode===k && x.tanggal===today());
+}
+function prosesQR(kode){
+ kode=String(kode).trim();
+ let nama=siswa[kode], box=document.getElementById('scanResult');
+ if(!nama){box.innerHTML='❌ QR belum terdaftar. Daftarkan QR dan nama dulu.';box.className='result warn';return}
+ if(sudahAbsen(kode)){box.innerHTML='⚠️ <b>'+esc(nama)+'</b> sudah absen hari ini.';box.className='result warn';return}
+ let now=new Date(), item={kode,nama,tanggal:today(),waktu:now.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',second:'2-digit'}),status:'Hadir'};
+ absensi.unshift(item);save();box.innerHTML='✅ <b>'+esc(nama)+'</b> — HADIR<br><span class="small">'+item.waktu+'</span>';box.className='result ok';renderStats();renderRiwayat();
+}
+function startScanner(){
+ if(scanning)return;
+ scanner=new Html5Qrcode("reader");
+ scanner.start({facingMode:"environment"},{fps:10,qrbox:{width:240,height:240}},text=>prosesQR(text),()=>{}).then(()=>scanning=true).catch(()=>{document.getElementById('scanResult').textContent='Kamera tidak bisa dibuka. Pastikan izin kamera diberikan dan halaman dibuka lewat HTTPS.'});
+}
+function stopScanner(){if(scanner&&scanning){scanner.stop().then(()=>{scanning=false;scanner.clear()}).catch(()=>{})}}
+function renderStats(){
+ let t=absensi.filter(x=>x.tanggal===today());
+ document.getElementById('total').textContent=Object.keys(siswa).length;
+ document.getElementById('hadir').textContent=t.filter(x=>x.status==='Hadir').length;
+ document.getElementById('sakit').textContent=t.filter(x=>x.status==='Sakit').length;
+ document.getElementById('izin').textContent=t.filter(x=>x.status==='Izin').length;
+ document.getElementById('alpa').textContent=Math.max(0,Object.keys(siswa).length-t.length);
+}
+function renderRiwayat(){
+ let q=document.getElementById('search').value.toLowerCase();
+ let rows=absensi.filter(x=>x.nama.toLowerCase().includes(q)).slice(0,100);
+ document.getElementById('riwayat').innerHTML=rows.map(x=>`<tr><td>${x.tanggal}<br>${x.waktu}</td><td>${esc(x.nama)}</td><td>✅ ${x.status}</td></tr>`).join('')||'<tr><td colspan="3" style="text-align:center">Belum ada data.</td></tr>';
+}
+function exportCSV(){
+ let csv='Tanggal,Waktu,Nama,Status,Kode QR\n'+absensi.map(x=>[x.tanggal,x.waktu,x.nama,x.status,x.kode].map(v=>`"${String(v).replaceAll('"','""')}"`).join(',')).join('\n');
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='absensi.csv';a.click();
+}
+function esc(s){return String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]))}
+renderStats();renderRiwayat();
+</script>
+</body>
+</html>
